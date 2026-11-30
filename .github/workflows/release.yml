@@ -1,0 +1,96 @@
+name: Build and release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build from the published crate
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          RUST_TOOLCHAIN: '1.100.1'
+          RUSTFLAGS: '-C target-feature=+crt-static'
+        run: |
+          set -euo pipefail
+          read -r version checksum < upstream.txt
+          if [[ "$GITHUB_REF_TYPE" == tag && ! "$GITHUB_REF_NAME" =~ ^v${version//./[.]}-[1-9][0-9]*$ ]]; then
+            echo "Expected a tag of the form v$version-1"
+            exit 1
+          fi
+
+          source="codexresume-$version"
+          crate="$RUNNER_TEMP/$source.crate"
+          curl -fLsS --retry 3 "https://static.crates.io/crates/codexresume/$source.crate" -o "$crate"
+          printf '%s  %s\n' "$checksum" "$crate" | sha256sum -c -
+          tar -xzf "$crate" -C "$RUNNER_TEMP"
+
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          target="$ARCH-unknown-linux-gnu"
+          cargo "+$RUST_TOOLCHAIN" install --path "$RUNNER_TEMP/$source" --locked \
+            --target "$target" --root "$RUNNER_TEMP/install"
+          binary="$RUNNER_TEMP/install/bin/codexresume"
+          readelf -lW "$binary" > "$RUNNER_TEMP/program-headers.txt"
+          readelf -dW "$binary" > "$RUNNER_TEMP/dynamic-section.txt"
+          if grep -Eq '^[[:space:]]+INTERP[[:space:]]' "$RUNNER_TEMP/program-headers.txt" ||
+             grep -Fq '(NEEDED)' "$RUNNER_TEMP/dynamic-section.txt"; then
+            echo 'The binary must be statically linked.'
+            exit 1
+          fi
+          test "$("$binary" --version)" = "codexresume $version"
+          "$binary" --help > /dev/null
+
+          mkdir -p dist "$RUNNER_TEMP/package"
+          install -m 0755 "$binary" "$RUNNER_TEMP/package/codexresume"
+          cp "$RUNNER_TEMP/$source/LICENSE" "$RUNNER_TEMP/package/"
+          asset="codexresume-linux-$ARCH.tar.gz"
+          tar -czf "dist/$asset" -C "$RUNNER_TEMP/package" codexresume LICENSE
+          (cd dist && sha256sum "$asset" > "$asset.sha256")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: linux-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the archives and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c -- *.sha256)
+          printf '%s\n' 'Static Linux x86_64 and ARM64 builds of [upstream codexresume](https://github.com/daquexian/codexresume). See the [installation instructions](https://github.com/norbertm2050/codexresume-bin#安装) for commands that require no Rust or Cargo.' > release-notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
+            --title "codexresume $GITHUB_REF_NAME" --notes-file release-notes.md
