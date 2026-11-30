@@ -102,19 +102,18 @@ if [ -n "${BASH_VERSION:-}" ]; then
     _codexresume_bash_complete() {
         local current=${COMP_WORDS[COMP_CWORD]}
         local previous=${COMP_WORDS[COMP_CWORD-1]}
-        local match
+        local match matches
         COMPREPLY=()
+        case $previous in
+            --codex-home|--sqlite-home|-C|--cd)
+                matches=$(compgen -d -- "$current") || return 0 ;;
+            *)
+                [[ $current == -* ]] || return 0
+                matches=$(compgen -W "$_codexresume_options" -- "$current") || return 0 ;;
+        esac
         while IFS= read -r match; do
             COMPREPLY+=("$match")
-        done < <(
-            case $previous in
-                --codex-home|--sqlite-home|-C|--cd) compgen -d -- "$current" ;;
-                *)
-                    if [[ $current == -* ]]; then
-                        compgen -W "$_codexresume_options" -- "$current"
-                    fi ;;
-            esac
-        )
+        done <<< "$matches"
     }
     complete -o default -o filenames -F _codexresume_bash_complete codexresume
 elif [ -n "${ZSH_VERSION:-}" ]; then
@@ -127,9 +126,9 @@ elif [ -n "${ZSH_VERSION:-}" ]; then
             --codex-home|--sqlite-home|-C|--cd) _files -/ ;;
             *)
                 if [[ $PREFIX == -* ]]; then
-                    local -a options
-                    options=( ${=_codexresume_options} )
-                    compadd -a options
+                    local -a _codexresume_choices
+                    _codexresume_choices=( ${=_codexresume_options} )
+                    compadd -a _codexresume_choices
                 else
                     _files
                 fi ;;

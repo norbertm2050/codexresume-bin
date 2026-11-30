@@ -120,8 +120,15 @@ jobs:
               test "${COMPREPLY[*]}" = --last
           '
           if command -v zsh >/dev/null; then
-            zsh -ic 'test "$(codexresume --version)" = "codexresume $VERSION" &&
-              test "${_comps[codexresume]}" = _codexresume_zsh_complete'
+            zsh -ic '
+              test "$(codexresume --version)" = "codexresume $VERSION" &&
+                test "${_comps[codexresume]}" = _codexresume_zsh_complete || exit 1
+              words=(codexresume --la)
+              CURRENT=2
+              PREFIX=--la
+              compadd() { [[ $1 = -a && " ${_codexresume_choices[*]} " = *" --last "* ]]; }
+              _codexresume_zsh_complete
+            '
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
