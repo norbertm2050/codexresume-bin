@@ -7,7 +7,11 @@ die() {
 }
 
 [ "$#" -le 1 ] || die 'Usage: sh install.sh [release-tag]'
-[ "$(uname -s)" = Linux ] || die 'This installer requires Linux.'
+case $(uname -s) in
+    Linux) platform=linux ;;
+    Darwin) platform=macos ;;
+    *) die 'This installer requires Linux or macOS.' ;;
+esac
 case $(uname -m) in
     x86_64) arch=x86_64 ;;
     aarch64|arm64) arch=aarch64 ;;
@@ -25,8 +29,8 @@ else
     esac
 fi
 
-asset=codexresume-linux-$arch.tar.gz
-work=$(mktemp -d)
+asset=codexresume-$platform-$arch.tar.gz
+work=$(mktemp -d "${TMPDIR:-/tmp}/codexresume.XXXXXXXX")
 stage=
 cleanup() {
     rm -f -- "$work/$asset" "$work/$asset.sha256" "$work/codexresume"
@@ -45,20 +49,33 @@ case $checksum in
     ''|*[!0123456789abcdefABCDEF]*) die 'Missing or malformed SHA-256 checksum.' ;;
 esac
 [ "${#checksum}" -eq 64 ] || die 'Malformed SHA-256 checksum.'
-(cd "$work" && printf '%s  %s\n' "$checksum" "$asset" | sha256sum -c -)
+verify_checksum() {
+    cd "$work"
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "$checksum" "$asset" | sha256sum -c -
+    else
+        printf '%s  %s\n' "$checksum" "$asset" | shasum -a 256 -c -
+    fi
+}
+(verify_checksum)
 tar -xOzf "$work/$asset" codexresume > "$work/codexresume"
+
+replace_file() {
+    [ ! -d "$2" ] || die "Cannot replace a directory: $2"
+    mv -f -- "$1" "$2"
+}
 
 bin_dir=${CODEXRESUME_INSTALL_DIR:-"$HOME/.local/bin"}
 mkdir -p -- "$bin_dir"
 bin_dir=$(cd -- "$bin_dir" && pwd -P)
 case $bin_dir in
-    *"$(printf '\r')"*|*'
-'*) die 'The installation directory must be a single line.' ;;
+    *:*|*"$(printf '\r')"*|*'
+'*) die 'The installation directory must be a single line without a colon.' ;;
 esac
 stage=$(mktemp "$bin_dir/.codexresume.XXXXXX")
 install -m 0755 -- "$work/codexresume" "$stage"
 "$stage" --version
-mv -fT -- "$stage" "$bin_dir/codexresume"
+replace_file "$stage" "$bin_dir/codexresume"
 stage=
 printf 'Installed %s\n' "$bin_dir/codexresume"
 
@@ -67,7 +84,7 @@ shell_dir=$HOME/.local/share/codexresume
 mkdir -p -- "$shell_dir"
 stage=$(mktemp "$shell_dir/.bin-dir.XXXXXX")
 printf '%s\n' "$bin_dir" > "$stage"
-mv -fT -- "$stage" "$shell_dir/bin-dir"
+replace_file "$stage" "$shell_dir/bin-dir"
 stage=$(mktemp "$shell_dir/.shell-init.XXXXXX")
 cat > "$stage" <<'SHELL_INIT'
 if IFS= read -r _codexresume_bin_dir < "$HOME/.local/share/codexresume/bin-dir"; then
@@ -85,15 +102,19 @@ if [ -n "${BASH_VERSION:-}" ]; then
     _codexresume_bash_complete() {
         local current=${COMP_WORDS[COMP_CWORD]}
         local previous=${COMP_WORDS[COMP_CWORD-1]}
+        local match
         COMPREPLY=()
-        case $previous in
-            --codex-home|--sqlite-home|-C|--cd)
-                mapfile -t COMPREPLY < <(compgen -d -- "$current") ;;
-            *)
-                if [[ $current == -* ]]; then
-                    mapfile -t COMPREPLY < <(compgen -W "$_codexresume_options" -- "$current")
-                fi ;;
-        esac
+        while IFS= read -r match; do
+            COMPREPLY+=("$match")
+        done < <(
+            case $previous in
+                --codex-home|--sqlite-home|-C|--cd) compgen -d -- "$current" ;;
+                *)
+                    if [[ $current == -* ]]; then
+                        compgen -W "$_codexresume_options" -- "$current"
+                    fi ;;
+            esac
+        )
     }
     complete -o default -o filenames -F _codexresume_bash_complete codexresume
 elif [ -n "${ZSH_VERSION:-}" ]; then
@@ -117,7 +138,7 @@ elif [ -n "${ZSH_VERSION:-}" ]; then
     compdef _codexresume_zsh_complete codexresume
 fi
 SHELL_INIT
-mv -fT -- "$stage" "$shell_dir/shell-init.sh"
+replace_file "$stage" "$shell_dir/shell-init.sh"
 stage=
 
 add_shell_hook() {

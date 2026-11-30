@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       package_revision:
-        description: 'Packaging revision for the latest upstream version. Leave empty to check for updates.'
+        description: 'Repack the latest upstream version with this revision. Leave empty to sync every stable version.'
         required: false
         type: string
 
@@ -23,16 +23,13 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
-      tag: ${{ steps.resolve.outputs.tag }}
-      version: ${{ steps.resolve.outputs.version }}
-      checksum: ${{ steps.resolve.outputs.checksum }}
-      latest: ${{ steps.resolve.outputs.latest }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
       keepalive: ${{ steps.resolve.outputs.keepalive }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Select the version to publish
+      - name: Select versions to publish
         id: resolve
         shell: bash
         env:
@@ -47,42 +44,13 @@ jobs:
               echo 'keepalive=true' >> "$GITHUB_OUTPUT"
             fi
           fi
-
-          released=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
-            jq -cs 'add | map(select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+-[1-9][0-9]*$")))')
-
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            read -r version checksum < upstream.txt
-            tag=$GITHUB_REF_NAME
-            [[ "$tag" =~ ^v${version//./[.]}-[1-9][0-9]*$ ]]
-          else
-            crate=$(curl -fLsS --retry 3 --max-time 30 https://index.crates.io/co/de/codexresume |
-              jq -ser 'map(select(.yanked == false and (.vers | test("^[0-9]+[.][0-9]+[.][0-9]+$")))) | max_by(.vers | split(".") | map(tonumber)) | [.vers, .cksum] | @tsv')
-            read -r version checksum <<< "$crate"
-            revision=${PACKAGE_REVISION:-1}
-            [[ "$revision" =~ ^[1-9][0-9]*$ ]]
-            tag="v$version-$revision"
-            if [[ -z "$PACKAGE_REVISION" ]] && jq -e --arg version "$version" '
-              def numbers: split(".") | map(tonumber);
-              any(.[]; (ltrimstr("v") | split("-")[0] | numbers) >= ($version | numbers))
-            ' <<< "$released" > /dev/null; then
-              echo "The latest stable upstream version ($version) is already covered."
-              exit 0
-            fi
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            curl -fLsS --retry 3 --max-time 30 https://index.crates.io/co/de/codexresume -o "$RUNNER_TEMP/crate-index.jsonl"
           fi
-
-          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
-          if jq -e --arg tag "$tag" 'index($tag) != null' <<< "$released" > /dev/null; then
-            echo "$tag is already published."
-            exit 0
-          fi
-          latest=$(jq -r --arg tag "$tag" '
-            def key: ltrimstr("v") | gsub("-"; ".") | split(".") | map(tonumber);
-            all(.[]; key < ($tag | key))
-          ' <<< "$released")
-          printf 'version=%s\nchecksum=%s\ntag=%s\nlatest=%s\n' \
-            "$version" "$checksum" "$tag" "$latest" >> "$GITHUB_OUTPUT"
+          matrix=$(python3 .github/scripts/plan-release.py "$RUNNER_TEMP/crate-index.jsonl" "$RUNNER_TEMP/releases.json")
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+          if [[ "$matrix" == '[]' ]]; then echo 'All stable upstream versions are already covered.'; fi
 
   keepalive:
     if: needs.plan.outputs.keepalive == 'true'
@@ -108,101 +76,19 @@ jobs:
             commit --allow-empty -m 'Keep the scheduled upstream release check active'
           git push origin "HEAD:refs/heads/$branch"
 
-  build:
-    name: Linux ${{ matrix.arch }}
-    if: needs.plan.outputs.tag != ''
+  package:
+    if: needs.plan.outputs.matrix != '[]'
     needs: plan
-    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build from the published crate
-        shell: bash
-        env:
-          ARCH: ${{ matrix.arch }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          CHECKSUM: ${{ needs.plan.outputs.checksum }}
-          RUSTFLAGS: '-C target-feature=+crt-static'
-        run: |
-          set -euo pipefail
-          source="codexresume-$VERSION"
-          crate="$RUNNER_TEMP/$source.crate"
-          curl -fLsS --retry 3 "https://static.crates.io/crates/codexresume/$source.crate" -o "$crate"
-          printf '%s  %s\n' "$CHECKSUM" "$crate" | sha256sum -c -
-          tar -xzf "$crate" -C "$RUNNER_TEMP"
-
-          rustup toolchain install stable --profile minimal
-          target="$ARCH-unknown-linux-gnu"
-          cargo +stable install --path "$RUNNER_TEMP/$source" --locked \
-            --target "$target" --root "$RUNNER_TEMP/install"
-          binary="$RUNNER_TEMP/install/bin/codexresume"
-          readelf -lW "$binary" > "$RUNNER_TEMP/program-headers.txt"
-          readelf -dW "$binary" > "$RUNNER_TEMP/dynamic-section.txt"
-          if grep -Eq '^[[:space:]]+INTERP[[:space:]]' "$RUNNER_TEMP/program-headers.txt" ||
-             grep -Fq '(NEEDED)' "$RUNNER_TEMP/dynamic-section.txt"; then
-            echo 'The binary must be statically linked.'
-            exit 1
-          fi
-          test "$("$binary" --version)" = "codexresume $VERSION"
-          "$binary" --help > /dev/null
-
-          mkdir -p dist "$RUNNER_TEMP/package"
-          install -m 0755 "$binary" "$RUNNER_TEMP/package/codexresume"
-          cp "$RUNNER_TEMP/$source/LICENSE" "$RUNNER_TEMP/package/"
-          asset="codexresume-linux-$ARCH.tar.gz"
-          tar -czf "dist/$asset" -C "$RUNNER_TEMP/package" codexresume LICENSE
-          (cd dist && sha256sum "$asset" > "$asset.sha256")
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux-${{ matrix.arch }}
-          path: dist/*
-          if-no-files-found: error
-
-  publish:
-    needs: [plan, build]
-    runs-on: ubuntu-24.04
+        release: ${{ fromJSON(needs.plan.outputs.matrix) }}
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: linux-*
-          path: dist
-          merge-multiple: true
-      - name: Publish the archives and checksums
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          CHECKSUM: ${{ needs.plan.outputs.checksum }}
-          LATEST: ${{ needs.plan.outputs.latest }}
-        run: |
-          set -euo pipefail
-          (cd dist && sha256sum -c -- *.sha256)
-          printf '%s %s\n' "$VERSION" "$CHECKSUM" > dist/upstream.txt
-          printf 'Static Linux x86_64 and ARM64 builds of [codexresume %s](https://crates.io/crates/codexresume/%s). See the [installation instructions](https://github.com/%s#安装).\n' \
-            "$VERSION" "$VERSION" "$GH_REPO" > release-notes.md
-          status=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
-            jq -rs --arg tag "$TAG" 'first(add[] | select(.tag_name == $tag) | if .draft then "draft" else "published" end) // "missing"')
-          case $status in
-            published) echo "$TAG is already published." ;;
-            draft)
-              gh release upload "$TAG" dist/* --clobber
-              gh release edit "$TAG" --draft=false --latest="$LATEST" ;;
-            missing)
-              target=(--target "$GITHUB_SHA")
-              if [[ "$GITHUB_REF_TYPE" == tag ]]; then target=(--verify-tag); fi
-              gh release create "$TAG" dist/* "${target[@]}" --latest="$LATEST" \
-                --title "codexresume $TAG" --notes-file release-notes.md ;;
-          esac
+    uses: ./.github/workflows/package.yml
+    with:
+      tag: ${{ matrix.release.tag }}
+      version: ${{ matrix.release.version }}
+      checksum: ${{ matrix.release.checksum }}
+      latest: ${{ matrix.release.latest }}

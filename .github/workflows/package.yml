@@ -1,0 +1,175 @@
+name: Package an upstream version
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      checksum:
+        required: true
+        type: string
+      latest:
+        required: true
+        type: boolean
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            arch: x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: linux
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - platform: macos
+            arch: x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - platform: macos
+            arch: aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build from the published crate
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version }}
+          CHECKSUM: ${{ inputs.checksum }}
+        run: |
+          set -euo pipefail
+          if [[ "$PLATFORM" == linux ]]; then
+            digest=(sha256sum)
+            export RUSTFLAGS='-C target-feature=+crt-static'
+          else
+            digest=(shasum -a 256)
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+          fi
+
+          source="codexresume-$VERSION"
+          crate="$RUNNER_TEMP/$source.crate"
+          curl -fLsS --retry 3 "https://static.crates.io/crates/codexresume/$source.crate" -o "$crate"
+          printf '%s  %s\n' "$CHECKSUM" "$crate" | "${digest[@]}" -c -
+          tar -xzf "$crate" -C "$RUNNER_TEMP"
+
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          cargo +stable install --path "$RUNNER_TEMP/$source" --locked \
+            --target "$TARGET" --root "$RUNNER_TEMP/install"
+          binary="$RUNNER_TEMP/install/bin/codexresume"
+          if [[ "$PLATFORM" == linux ]]; then
+            readelf -lW "$binary" > "$RUNNER_TEMP/program-headers.txt"
+            readelf -dW "$binary" > "$RUNNER_TEMP/dynamic-section.txt"
+            if grep -Eq '^[[:space:]]+INTERP[[:space:]]' "$RUNNER_TEMP/program-headers.txt" ||
+               grep -Fq '(NEEDED)' "$RUNNER_TEMP/dynamic-section.txt"; then
+              echo 'The Linux binary must be statically linked.'
+              exit 1
+            fi
+          else
+            test "$(lipo -archs "$binary")" = "$(uname -m)"
+          fi
+          test "$("$binary" --version)" = "codexresume $VERSION"
+          "$binary" --help > /dev/null
+
+          mkdir -p dist "$RUNNER_TEMP/package"
+          install -m 0755 "$binary" "$RUNNER_TEMP/package/codexresume"
+          cp "$RUNNER_TEMP/$source/LICENSE" "$RUNNER_TEMP/package/"
+          asset="codexresume-$PLATFORM-$ARCH.tar.gz"
+          tar -czf "dist/$asset" -C "$RUNNER_TEMP/package" codexresume LICENSE
+          (cd dist && "${digest[@]}" "$asset" > "$asset.sha256")
+      - name: Verify the installer on the target platform
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/install-test/home"
+          export ZDOTDIR="$HOME"
+          export ASSET_DIR="$PWD/dist"
+          export PATH="$RUNNER_TEMP/install-test/stubs:$PATH"
+          mkdir -p "$HOME" "$RUNNER_TEMP/install-test/stubs"
+          cat > "$RUNNER_TEMP/install-test/stubs/curl" <<'SH'
+          #!/bin/sh
+          set -eu
+          url=$4
+          test "$5" = -o
+          cp "$ASSET_DIR/${url##*/}" "$6"
+          SH
+          chmod +x "$RUNNER_TEMP/install-test/stubs/curl"
+          sh install.sh
+          /bin/bash -ic '
+            test "$(codexresume --version)" = "codexresume $VERSION" &&
+              COMP_WORDS=(codexresume --la) && COMP_CWORD=1 && _codexresume_bash_complete &&
+              test "${COMPREPLY[*]}" = --last
+          '
+          if command -v zsh >/dev/null; then
+            zsh -ic 'test "$(codexresume --version)" = "codexresume $VERSION" &&
+              test "${_comps[codexresume]}" = _codexresume_zsh_complete'
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.tag }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.tag }}-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the archives and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+          CHECKSUM: ${{ inputs.checksum }}
+          LATEST: ${{ inputs.latest }}
+        run: |
+          set -euo pipefail
+          for platform in linux macos; do
+            for arch in x86_64 aarch64; do
+              test -f "dist/codexresume-$platform-$arch.tar.gz.sha256"
+            done
+          done
+          (cd dist && sha256sum -c -- *.sha256)
+          printf '%s %s\n' "$VERSION" "$CHECKSUM" > dist/upstream.txt
+          printf 'Linux and macOS x86_64 and ARM64 builds of [codexresume %s](https://crates.io/crates/codexresume/%s). See the [installation instructions](https://github.com/%s#新机安装).\n' \
+            "$VERSION" "$VERSION" "$GH_REPO" > release-notes.md
+          status=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -rs --arg tag "$TAG" 'first(add[] | select(.tag_name == $tag) | if .draft then "draft" else "published" end) // "missing"')
+          case $status in
+            published) echo "$TAG is already published." ;;
+            draft)
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --draft=false --latest="$LATEST" ;;
+            missing)
+              target=(--target "$GITHUB_SHA")
+              if [[ "$GITHUB_REF_TYPE" == tag ]]; then target=(--verify-tag); fi
+              gh release create "$TAG" dist/* "${target[@]}" --latest="$LATEST" \
+                --title "codexresume $TAG" --notes-file release-notes.md ;;
+          esac

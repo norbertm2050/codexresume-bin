@@ -1,23 +1,28 @@
 # codexresume-bin
 
-[codexresume](https://github.com/daquexian/codexresume) 的第三方 Linux 预编译发行仓库。支持 x86_64 和 ARM64。目标服务器只需常见的 Linux 命令行工具，无需安装 Rust 或 Cargo。恢复会话需要服务器上已有 `codex` CLI。
+[codexresume](https://github.com/daquexian/codexresume) 的第三方预编译发行仓库。恢复会话需要本机已有 `codex` CLI。
 
-## 新服务器安装
+## 新机安装
 
-在 Linux x86_64 或 ARM64 服务器上，以平时运行 `codex` 的用户执行。需要 `curl` 和常见 Linux 工具，无需 `sudo`、Rust 或 Cargo。
+| 系统 | 架构 | 构建和验证 |
+| --- | --- | --- |
+| Linux | x86_64、ARM64（aarch64） | 静态链接，在对应架构的 Ubuntu 24.04 上验证 |
+| macOS | Intel（x86_64）、Apple 芯片（ARM64） | 部署目标为 macOS 11.0，在对应架构的 macOS 15 上验证 |
+
+以平时运行 `codex` 的用户执行。需要 `curl` 和系统自带的常用命令，无需 `sudo`、Rust 或 Cargo。Apple 芯片上的终端请以原生模式运行，安装脚本根据终端报告的架构选择安装包。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh | sh
 ```
 
-脚本自动识别架构、校验 SHA-256，并将程序装到 `~/.local/bin`。它会为服务器上已有的 Bash 和 Zsh 添加启动配置。**重新打开终端或重新 SSH 登录**后，直接运行：
+脚本自动识别架构、校验 SHA-256，并将程序装到 `~/.local/bin`。它会为系统上已有的 Bash 和 Zsh 添加启动配置。**重新打开终端或重新 SSH 登录**后，可以用以下命令验证安装并打开会话选择器。
 
 ```sh
 codexresume --version
 codexresume --all
 ```
 
-输入 `codexres` 后按 **Tab** 可补全命令名。输入 `codexresume --la` 后按 **Tab** 可补全 `--last`。如果想让当前 Bash 或 Zsh 会话立即生效，执行：
+输入 `codexres` 后按 **Tab** 可补全命令名。输入 `codexresume --la` 后按 **Tab** 可补全 `--last`。以下命令会在当前 Bash 或 Zsh 会话中立即加载补全。
 
 ```sh
 . "$HOME/.local/share/codexresume/shell-init.sh"
@@ -27,18 +32,18 @@ codexresume --all
 
 ## 升级与回退
 
-再次运行安装命令即可升级到最新打包版本。历史发行保留在 [Releases](https://github.com/norbertm2050/codexresume-bin/releases)。在安装命令中指定标签即可回退，以下命令会安装 `v0.1.1-1` 并配置 shell 补全：
+再次运行安装命令即可升级到最新打包版本。历史发行保留在 [Releases](https://github.com/norbertm2050/codexresume-bin/releases)。安装时可指定带有对应系统和架构的标签。以下命令在 Linux 和 macOS 上安装上游 `0.1.0` 并配置 shell 补全。
 
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh | sh -s -- v0.1.1-1
+curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh | sh -s -- v0.1.0-1
 ```
 
-离线部署时，可在联网机器从 [Releases](https://github.com/norbertm2050/codexresume-bin/releases) 下载对应架构的 `.tar.gz` 和 `.sha256`，校验后将归档复制到服务器。解压并把 `codexresume` 放进 `~/.local/bin` 即可。
+离线部署时，可在联网机器从 [Releases](https://github.com/norbertm2050/codexresume-bin/releases) 下载对应系统和架构的 `.tar.gz` 和 `.sha256`，校验后将归档复制到目标机器。解压并把 `codexresume` 放进 `~/.local/bin` 即可。`v0.1.1-1` 和 `v0.1.1-2` 是早期的 Linux 发行。
 
 ## 自动发版
 
-[GitHub Actions](https://github.com/norbertm2050/codexresume-bin/actions/workflows/release.yml) 每天在北京时间 10:23 检查 crates.io 上未被撤回的最新稳定版。发现更新后，校验上游源码、按其 Cargo 锁文件构建两个架构，均通过静态链接、`--version` 和 `--help` 检查后，以 `v<上游版本>-1` 发布。每次发行都附带 SHA-256 和记录源码版本与校验值的 `upstream.txt`。已覆盖的版本会跳过，旧版本始终可按标签安装。
+[GitHub Actions](https://github.com/norbertm2050/codexresume-bin/actions/workflows/release.yml) 每天在北京时间 10:23 检查 crates.io 上未被撤回的全部稳定版，并为尚未覆盖的版本打包。每个版本都会校验上游源码，按其 Cargo 锁文件构建四个目标，在各目标上验证二进制和安装脚本，再发布为 `v<上游版本>-<打包序号>`。每次发行都附带 SHA-256 和记录源码版本与校验值的 `upstream.txt`。补发历史版本时，默认安装仍会选择最新上游版本。
 
 维护者可在 Actions 中选择 **Run workflow** 立即检查。如果需要为同一上游版本重打包，可填写新的 `package_revision`，例如 `2`。也可更新仓库中的 `upstream.txt` 后推送匹配的 `v<上游版本>-<打包序号>` 标签，手动打包指定版本。自动流程使用 GitHub 提供的内置令牌。仓库 45 天无推送时，流程会在 `automation-keepalive` 分支提交一个空提交，以保持公开仓库的计划任务活跃。
 
