@@ -1,0 +1,89 @@
+name: Check shell activation
+
+on:
+  push:
+    paths:
+      - install.sh
+      - README.md
+      - README.en.md
+      - .github/workflows/installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  activate:
+    name: ${{ matrix.shell }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            shell: /bin/bash
+          - runner: macos-15
+            shell: /bin/zsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the documented installer in existing and new shells
+        shell: bash
+        env:
+          TEST_SHELL: ${{ matrix.shell }}
+        run: |
+          set -euo pipefail
+          first_command() {
+            awk '/^```sh$/ { code = 1; next } code && /^```$/ { exit } code' "$1"
+          }
+          CODEXRESUME_TEST_COMMAND=$(first_command README.md)
+          test -n "$CODEXRESUME_TEST_COMMAND"
+          test "$CODEXRESUME_TEST_COMMAND" = "$(first_command README.en.md)"
+          export CODEXRESUME_TEST_COMMAND
+          export CODEXRESUME_TEST_INSTALLER="$PWD/install.sh"
+          CODEXRESUME_TEST_CURL=$(command -v curl)
+          export CODEXRESUME_TEST_CURL
+
+          export HOME="$RUNNER_TEMP/activation/home"
+          stub="$RUNNER_TEMP/activation/bin"
+          mkdir -p "$HOME" "$stub"
+          unset ZDOTDIR
+          if [[ "$TEST_SHELL" == /bin/zsh ]]; then
+            printf '%s\n' 'ZDOTDIR="$HOME/custom-zsh"' > "$HOME/.zshenv"
+          fi
+          cat > "$stub/curl" <<'SH'
+          #!/bin/sh
+          set -eu
+          if [ "$#" -eq 2 ] && [ "$2" = https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh ]; then
+              [ "${CODEXRESUME_TEST_FAIL_DOWNLOAD:-0}" != 1 ] || exit 7
+              cat "$CODEXRESUME_TEST_INSTALLER"
+          else
+              exec "$CODEXRESUME_TEST_CURL" "$@"
+          fi
+          SH
+          chmod +x "$stub/curl"
+          export PATH="$stub:$PATH"
+
+          export CODEXRESUME_TEST_CHECK='test "$(command -v codexresume)" = "$HOME/.local/bin/codexresume" || exit 1
+          if [ -n "${ZSH_VERSION:-}" ]; then
+              test -f "$ZDOTDIR/.zshrc" && test "${_comps[codexresume]}" = _codexresume_zsh_complete || exit 1
+              words=(codexresume --la)
+              CURRENT=2
+              PREFIX=--la
+              compadd() { [[ $1 = -a && " ${_codexresume_choices[*]} " = *" --last "* ]]; }
+              _codexresume_zsh_complete
+          else
+              complete -p codexresume && COMP_WORDS=(codexresume --la) && COMP_CWORD=1 &&
+                  _codexresume_bash_complete && test "${COMPREPLY[*]}" = --last
+          fi'
+
+          CODEXRESUME_TEST_FAIL_DOWNLOAD=1 "$TEST_SHELL" -ic '
+              if eval "$CODEXRESUME_TEST_COMMAND"; then exit 1; fi
+              test ! -e "$HOME/.local/share/codexresume/shell-init.sh"
+          '
+          "$TEST_SHELL" -ic '
+              if command -v codexresume >/dev/null 2>&1; then exit 1; fi
+              eval "$CODEXRESUME_TEST_COMMAND" && eval "$CODEXRESUME_TEST_CHECK"
+          '
+          "$TEST_SHELL" -ic 'eval "$CODEXRESUME_TEST_CHECK"'

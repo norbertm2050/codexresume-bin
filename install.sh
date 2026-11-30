@@ -167,6 +167,10 @@ if command -v bash >/dev/null 2>&1 || [ -f "$HOME/.bashrc" ]; then
 fi
 zshrc=${ZDOTDIR:-"$HOME"}/.zshrc
 if command -v zsh >/dev/null 2>&1 || [ -f "$zshrc" ]; then
+    mkdir -p -- "${zshrc%/*}"
     add_shell_hook "$zshrc"
 fi
-printf '%s\n' 'Open a new Bash or Zsh terminal to load PATH and Tab completion.'
+printf '%s\n' \
+    'New Bash and Zsh sessions load Tab completion automatically.' \
+    'If you ran only the installer, run the following command in the current Bash or Zsh session.' \
+    '  . "$HOME/.local/share/codexresume/shell-init.sh"'
