@@ -1,5 +1,7 @@
 # codexresume-bin
 
+简体中文 · [English](README.en.md)
+
 [codexresume](https://github.com/daquexian/codexresume) 的第三方预编译发行仓库。恢复会话需要本机已有 `codex` CLI。
 
 ## 新机安装
@@ -32,19 +34,18 @@ codexresume --all
 
 ## 升级与回退
 
-再次运行安装命令即可升级到最新打包版本。历史发行保留在 [Releases](https://github.com/norbertm2050/codexresume-bin/releases)。安装时可指定带有对应系统和架构的标签。以下命令在 Linux 和 macOS 上安装上游 `0.1.0` 并配置 shell 补全。
-
+再次运行安装命令即可升级到[最新发行](https://github.com/norbertm2050/codexresume-bin/releases/latest)。[Releases](https://github.com/norbertm2050/codexresume-bin/releases) 的标题显示上游版本。标签 `v0.1.1-3` 表示上游 `0.1.1` 的第三次打包。安装时可指定带有所需系统和架构的标签。以下命令在 Linux 和 macOS 上安装上游 `0.1.0` 并配置 shell 补全。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh | sh -s -- v0.1.0-1
 ```
 
-离线部署时，可在联网机器从 [Releases](https://github.com/norbertm2050/codexresume-bin/releases) 下载对应系统和架构的 `.tar.gz` 和 `.sha256`，校验后将归档复制到目标机器。解压并把 `codexresume` 放进 `~/.local/bin` 即可。`v0.1.1-1` 和 `v0.1.1-2` 是早期的 Linux 发行。
+离线部署时，可在联网机器从 [Releases](https://github.com/norbertm2050/codexresume-bin/releases) 下载对应系统和架构的 `.tar.gz` 和 `.sha256`，校验后将归档复制到目标机器。解压并把 `codexresume` 放进 `~/.local/bin` 即可。早期的 `v0.1.1-1` 和 `v0.1.1-2` 已下架，固定到这两个标签的安装命令可改用 `v0.1.1-3`。
 
 ## 自动发版
 
 [GitHub Actions](https://github.com/norbertm2050/codexresume-bin/actions/workflows/release.yml) 每天在北京时间 10:23 检查 crates.io 上未被撤回的全部稳定版，并为尚未覆盖的版本打包。每个版本都会校验上游源码，按其 Cargo 锁文件构建四个目标，在各目标上验证二进制和安装脚本，再发布为 `v<上游版本>-<打包序号>`。每次发行都附带 SHA-256 和记录源码版本与校验值的 `upstream.txt`。补发历史版本时，默认安装仍会选择最新上游版本。
 
-维护者可在 Actions 中选择 **Run workflow** 立即检查。如果需要为同一上游版本重打包，可填写新的 `package_revision`，例如 `2`。也可更新仓库中的 `upstream.txt` 后推送匹配的 `v<上游版本>-<打包序号>` 标签，手动打包指定版本。自动流程使用 GitHub 提供的内置令牌。仓库 45 天无推送时，流程会在 `automation-keepalive` 分支提交一个空提交，以保持公开仓库的计划任务活跃。
+维护者可在 Actions 中选择 **Run workflow** 立即检查。如果需要为同一上游版本重打包，请填写尚未使用的 `package_revision`。也可更新仓库中的 `upstream.txt` 后推送匹配的 `v<上游版本>-<打包序号>` 标签，手动打包指定版本。自动流程使用 GitHub 提供的内置令牌。仓库 45 天无推送时，流程会在 `automation-keepalive` 分支提交一个空提交，以保持公开仓库的计划任务活跃。
 
 上游许可证为 [Apache-2.0](LICENSE)。归档附带上游许可证。

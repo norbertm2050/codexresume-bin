@@ -178,5 +178,5 @@ jobs:
               target=(--target "$GITHUB_SHA")
               if [[ "$GITHUB_REF_TYPE" == tag ]]; then target=(--verify-tag); fi
               gh release create "$TAG" dist/* "${target[@]}" --latest="$LATEST" \
-                --title "codexresume $TAG" --notes-file release-notes.md ;;
+                --title "codexresume $VERSION" --notes-file release-notes.md ;;
           esac

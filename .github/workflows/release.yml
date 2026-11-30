@@ -47,8 +47,9 @@ jobs:
           gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             curl -fLsS --retry 3 --max-time 30 https://index.crates.io/co/de/codexresume -o "$RUNNER_TEMP/crate-index.jsonl"
+            gh api --paginate --slurp "repos/$GH_REPO/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
           fi
-          matrix=$(python3 .github/scripts/plan-release.py "$RUNNER_TEMP/crate-index.jsonl" "$RUNNER_TEMP/releases.json")
+          matrix=$(python3 .github/scripts/plan-release.py "$RUNNER_TEMP/crate-index.jsonl" "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/tags.json")
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
           if [[ "$matrix" == '[]' ]]; then echo 'All stable upstream versions are already covered.'; fi
 

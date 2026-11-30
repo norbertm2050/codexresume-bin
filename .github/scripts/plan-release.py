@@ -23,7 +23,7 @@ def version_key(version):
     return tuple(map(int, version.split(".")))
 
 
-def plan(index_path, releases_path):
+def plan(index_path, releases_path, tags_path):
     releases = {
         release["tag_name"]: release
         for page in json.loads(releases_path.read_text())
@@ -55,6 +55,12 @@ def plan(index_path, releases_path):
     }
     if not stable:
         raise ValueError("The crates.io index contains no stable codexresume versions")
+    reserved = {
+        tag["name"]
+        for page in json.loads(tags_path.read_text())
+        for tag in page
+        if TAG.fullmatch(tag["name"])
+    } | set(releases)
     versions = sorted(stable, key=version_key, reverse=True)
     newest = versions[0]
     revision = os.environ.get("PACKAGE_REVISION", "")
@@ -64,18 +70,20 @@ def plan(index_path, releases_path):
         tag = f"v{newest}-{revision}"
         if tag in published:
             return []
+        if tag in reserved and tag not in releases:
+            raise ValueError(f"Git tag {tag} is already in use. Choose an unused packaging revision.")
         return [build_spec(newest, stable[newest], tag, tag_key(tag) > newest_published)]
 
     result = []
     for version in versions:
-        matching = [tag for tag in releases if tag.startswith(f"v{version}-")]
+        matching = [tag for tag in reserved if tag.startswith(f"v{version}-")]
         if any(
             tag in published and REQUIRED_ASSETS.issubset(asset["name"] for asset in releases[tag]["assets"])
             for tag in matching
         ):
             continue
         highest = max(matching, key=tag_key, default=None)
-        if highest and releases[highest]["draft"]:
+        if highest in releases and releases[highest]["draft"]:
             tag = highest
         else:
             next_revision = tag_key(highest)[3] + 1 if highest else 1
@@ -85,4 +93,4 @@ def plan(index_path, releases_path):
 
 
 if __name__ == "__main__":
-    print(json.dumps(plan(Path(sys.argv[1]), Path(sys.argv[2])), separators=(",", ":")))
+    print(json.dumps(plan(*(Path(arg) for arg in sys.argv[1:])), separators=(",", ":")))
