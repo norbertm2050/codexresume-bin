@@ -1,4 +1,7 @@
 #!/bin/sh
+# Run the installation in a child shell so sourcing this file only changes
+# the caller's PATH and completion settings.
+if ZDOTDIR="${ZDOTDIR:-$HOME}" sh -s -- "$@" <<'CODEXRESUME_INSTALLER'
 set -eu
 
 die() {
@@ -170,7 +173,18 @@ if command -v zsh >/dev/null 2>&1 || [ -f "$zshrc" ]; then
     mkdir -p -- "${zshrc%/*}"
     add_shell_hook "$zshrc"
 fi
-printf '%s\n' \
-    'New Bash and Zsh sessions load Tab completion automatically.' \
-    'If you ran only the installer, run the following command in the current Bash or Zsh session.' \
-    '  . "$HOME/.local/share/codexresume/shell-init.sh"'
+CODEXRESUME_INSTALLER
+then
+    if [ "${CODEXRESUME_NO_SHELL_SETUP:-0}" != 1 ]; then
+        case $- in
+            *i*) . "$HOME/.local/share/codexresume/shell-init.sh" ;;
+            *)
+                printf '%s\n' \
+                    'New Bash and Zsh sessions load Tab completion automatically.' \
+                    'To enable it in your current terminal, run:' \
+                    '  . "$HOME/.local/share/codexresume/shell-init.sh"' ;;
+        esac
+    fi
+else
+    false
+fi

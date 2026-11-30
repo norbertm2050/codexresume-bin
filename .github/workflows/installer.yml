@@ -59,6 +59,7 @@ jobs:
               [ "${CODEXRESUME_TEST_FAIL_DOWNLOAD:-0}" != 1 ] || exit 7
               cat "$CODEXRESUME_TEST_INSTALLER"
           else
+              [ "${CODEXRESUME_TEST_FAIL_ASSET:-0}" != 1 ] || exit 7
               exec "$CODEXRESUME_TEST_CURL" "$@"
           fi
           SH
@@ -79,6 +80,10 @@ jobs:
           fi'
 
           CODEXRESUME_TEST_FAIL_DOWNLOAD=1 "$TEST_SHELL" -ic '
+              eval "$CODEXRESUME_TEST_COMMAND" || :
+              test ! -e "$HOME/.local/share/codexresume/shell-init.sh"
+          '
+          CODEXRESUME_TEST_FAIL_ASSET=1 "$TEST_SHELL" -ic '
               if eval "$CODEXRESUME_TEST_COMMAND"; then exit 1; fi
               test ! -e "$HOME/.local/share/codexresume/shell-init.sh"
           '

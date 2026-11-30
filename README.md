@@ -11,16 +11,13 @@
 | Linux | x86_64、ARM64（aarch64） | 静态链接，在对应架构的 Ubuntu 24.04 上验证 |
 | macOS | Intel（x86_64）、Apple 芯片（ARM64） | 部署目标为 macOS 11.0，在对应架构的 macOS 15 上验证 |
 
-以平时运行 `codex` 的用户在 Bash 或 Zsh 中执行下面整段命令。需要 `curl` 和系统自带的常用命令，无需 `sudo`、Rust 或 Cargo。Apple 芯片上的终端请以原生模式运行，安装脚本根据终端报告的架构选择安装包。
+以平时运行 `codex` 的用户在 Bash 或 Zsh 中执行以下命令。需要 `curl` 和系统自带的常用命令，无需 `sudo`、Rust 或 Cargo。Apple 芯片上的终端请以原生模式运行，安装脚本根据终端报告的架构选择安装包。
 
 ```sh
-(set -o pipefail
- curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh |
-   ZDOTDIR="${ZDOTDIR:-$HOME}" sh
-) && . "$HOME/.local/share/codexresume/shell-init.sh"
+source <(curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh)
 ```
 
-脚本会识别架构、校验 SHA-256，将程序装到 `~/.local/bin`，并为 Bash 和 Zsh 添加启动配置。最后一行在当前终端立即加载补全。以后新开的终端和 SSH 会话也会自动加载。可以用以下命令验证安装并打开会话选择器。
+脚本会识别架构、校验 SHA-256，将程序装到 `~/.local/bin`，并为 Bash 和 Zsh 添加启动配置。当前终端立即启用补全，以后新开的终端和交互式 SSH 会话也会自动加载。可以用以下命令验证安装并打开会话选择器。
 
 ```sh
 codexresume --version
@@ -40,10 +37,7 @@ codexresume --all
 再次运行安装命令即可升级到[最新发行](https://github.com/norbertm2050/codexresume-bin/releases/latest)。[Releases](https://github.com/norbertm2050/codexresume-bin/releases) 的标题显示上游版本。标签 `v0.1.1-3` 表示上游 `0.1.1` 的第三次打包。安装时可指定带有所需系统和架构的标签。以下命令在 Linux 和 macOS 上安装上游 `0.1.0` 并配置 shell 补全。
 
 ```sh
-(set -o pipefail
- curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh |
-   ZDOTDIR="${ZDOTDIR:-$HOME}" sh -s -- v0.1.0-1
-) && . "$HOME/.local/share/codexresume/shell-init.sh"
+source <(curl -fsSL https://raw.githubusercontent.com/norbertm2050/codexresume-bin/main/install.sh) v0.1.0-1
 ```
 
 离线部署时，可在联网机器从 [Releases](https://github.com/norbertm2050/codexresume-bin/releases) 下载对应系统和架构的 `.tar.gz` 和 `.sha256`，校验后将归档复制到目标机器。解压并把 `codexresume` 放进 `~/.local/bin` 即可。早期的 `v0.1.1-1` 和 `v0.1.1-2` 已下架，固定到这两个标签的安装命令可改用 `v0.1.1-3`。
