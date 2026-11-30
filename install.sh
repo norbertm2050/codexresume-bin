@@ -50,13 +50,103 @@ tar -xOzf "$work/$asset" codexresume > "$work/codexresume"
 
 bin_dir=${CODEXRESUME_INSTALL_DIR:-"$HOME/.local/bin"}
 mkdir -p -- "$bin_dir"
+bin_dir=$(cd -- "$bin_dir" && pwd -P)
+case $bin_dir in
+    *"$(printf '\r')"*|*'
+'*) die 'The installation directory must be a single line.' ;;
+esac
 stage=$(mktemp "$bin_dir/.codexresume.XXXXXX")
 install -m 0755 -- "$work/codexresume" "$stage"
 "$stage" --version
 mv -fT -- "$stage" "$bin_dir/codexresume"
 stage=
 printf 'Installed %s\n' "$bin_dir/codexresume"
-case :$PATH: in
-    *:"$bin_dir":*) ;;
-    *) printf 'Add %s to PATH, or run %s/codexresume directly.\n' "$bin_dir" "$bin_dir" ;;
-esac
+
+[ "${CODEXRESUME_NO_SHELL_SETUP:-0}" != 1 ] || exit 0
+shell_dir=$HOME/.local/share/codexresume
+mkdir -p -- "$shell_dir"
+stage=$(mktemp "$shell_dir/.bin-dir.XXXXXX")
+printf '%s\n' "$bin_dir" > "$stage"
+mv -fT -- "$stage" "$shell_dir/bin-dir"
+stage=$(mktemp "$shell_dir/.shell-init.XXXXXX")
+cat > "$stage" <<'SHELL_INIT'
+if IFS= read -r _codexresume_bin_dir < "$HOME/.local/share/codexresume/bin-dir"; then
+    case :$PATH: in
+        *:"$_codexresume_bin_dir":*) ;;
+        *) export PATH="$_codexresume_bin_dir:$PATH" ;;
+    esac
+fi
+unset _codexresume_bin_dir
+
+case $- in *i*) ;; *) return 0 ;; esac
+
+_codexresume_options='-h --help -V --version --last --all --include-non-interactive --include-archived --only-openai --codex-home --sqlite-home -C --cd -m --model'
+if [ -n "${BASH_VERSION:-}" ]; then
+    _codexresume_bash_complete() {
+        local current=${COMP_WORDS[COMP_CWORD]}
+        local previous=${COMP_WORDS[COMP_CWORD-1]}
+        COMPREPLY=()
+        case $previous in
+            --codex-home|--sqlite-home|-C|--cd)
+                mapfile -t COMPREPLY < <(compgen -d -- "$current") ;;
+            *)
+                if [[ $current == -* ]]; then
+                    mapfile -t COMPREPLY < <(compgen -W "$_codexresume_options" -- "$current")
+                fi ;;
+        esac
+    }
+    complete -o default -o filenames -F _codexresume_bash_complete codexresume
+elif [ -n "${ZSH_VERSION:-}" ]; then
+    if ! command -v compdef >/dev/null 2>&1; then
+        autoload -Uz compinit
+        compinit
+    fi
+    _codexresume_zsh_complete() {
+        case ${words[CURRENT-1]} in
+            --codex-home|--sqlite-home|-C|--cd) _files -/ ;;
+            *)
+                if [[ $PREFIX == -* ]]; then
+                    local -a options
+                    options=( ${=_codexresume_options} )
+                    compadd -a options
+                else
+                    _files
+                fi ;;
+        esac
+    }
+    compdef _codexresume_zsh_complete codexresume
+fi
+SHELL_INIT
+mv -fT -- "$stage" "$shell_dir/shell-init.sh"
+stage=
+
+add_shell_hook() {
+    rc=$1
+    if [ -f "$rc" ] && grep -Fqx '# codexresume shell integration' "$rc"; then
+        return
+    fi
+    cat >> "$rc" <<'SHELL_HOOK'
+
+# codexresume shell integration
+if [ -n "${BASH_VERSION:-}${ZSH_VERSION:-}" ] && [ -r "$HOME/.local/share/codexresume/shell-init.sh" ]; then
+    . "$HOME/.local/share/codexresume/shell-init.sh"
+fi
+SHELL_HOOK
+}
+
+if command -v bash >/dev/null 2>&1 || [ -f "$HOME/.bashrc" ]; then
+    add_shell_hook "$HOME/.bashrc"
+    bash_profile=$HOME/.profile
+    for candidate in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+        if [ -r "$candidate" ]; then
+            bash_profile=$candidate
+            break
+        fi
+    done
+    add_shell_hook "$bash_profile"
+fi
+zshrc=${ZDOTDIR:-"$HOME"}/.zshrc
+if command -v zsh >/dev/null 2>&1 || [ -f "$zshrc" ]; then
+    add_shell_hook "$zshrc"
+fi
+printf '%s\n' 'Open a new Bash or Zsh terminal to load PATH and Tab completion.'
